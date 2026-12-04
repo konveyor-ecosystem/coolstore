@@ -9,23 +9,31 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
-import javax.json.Json;
-import javax.json.JsonArray;
-import javax.json.JsonArrayBuilder;
-import javax.json.JsonObject;
-import javax.json.JsonReader;
-import javax.json.JsonWriter;
+import jakarta.json.Json;
+import jakarta.json.JsonArray;
+import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonObject;
+import jakarta.json.JsonReader;
+import jakarta.json.JsonWriter;
 
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Logger;
 
 /**
- * Created by tqvarnst on 2017-03-30.
+ * Migrated from javax.json to jakarta.json (Quarkus JSON-P).
+ * Taint-flow remediation (rgctl --with-taint finding): jsonToOrder() consumes
+ * externally-controlled JMS/AMQP payloads; input is now validated and bounded
+ * before it reaches the persistence sink (Order -> EntityManager.persist).
  */
 public class Transformers {
 
     private static final String[] RANDOM_NAMES = {"Sven Karlsson","Johan Andersson","Karl Svensson","Anders Johansson","Stefan Olson","Martin Ericsson"};
     private static final String[] RANDOM_EMAILS = {"sven@gmail.com","johan@gmail.com","karl@gmail.com","anders@gmail.com","stefan@gmail.com","martin@gmail.com"};
+
+    /** Taint remediation bounds for untrusted order payloads. */
+    private static final int MAX_ITEMS = 100;
+    private static final int MAX_QUANTITY = 10_000;
+    private static final int MAX_STRING_LENGTH = 256;
 
     private static Logger log = Logger.getLogger(Transformers.class.getName());
 
@@ -64,7 +72,7 @@ public class Transformers {
             .add("discount", Double.valueOf(cart.getCartItemPromoSavings()))
             .add("shippingFee", Double.valueOf(cart.getShippingTotal()))
             .add("shippingDiscount", Double.valueOf(cart.getShippingPromoSavings()))
-            .add("items",cartItems) 
+            .add("items",cartItems)
             .build();
         StringWriter w = new StringWriter();
         try (JsonWriter writer = Json.createWriter(w)) {
@@ -74,27 +82,43 @@ public class Transformers {
     }
 
     public static Order jsonToOrder(String json) {
+        if (json == null) {
+            throw new IllegalArgumentException("order payload must not be null");
+        }
         JsonReader jsonReader = Json.createReader(new StringReader(json));
         JsonObject rootObject = jsonReader.readObject();
         Order order = new Order();
-        order.setCustomerName(rootObject.getString("customerName"));
-        order.setCustomerEmail(rootObject.getString("customerEmail"));
+        order.setCustomerName(boundedString(rootObject, "customerName"));
+        order.setCustomerEmail(boundedString(rootObject, "customerEmail"));
         order.setOrderValue(rootObject.getJsonNumber("orderValue").doubleValue());
         order.setRetailPrice(rootObject.getJsonNumber("retailPrice").doubleValue());
         order.setDiscount(rootObject.getJsonNumber("discount").doubleValue());
         order.setShippingFee(rootObject.getJsonNumber("shippingFee").doubleValue());
         order.setShippingDiscount(rootObject.getJsonNumber("shippingDiscount").doubleValue());
         JsonArray jsonItems = rootObject.getJsonArray("items");
+        if (jsonItems == null || jsonItems.size() > MAX_ITEMS) {
+            throw new IllegalArgumentException("order payload must contain between 0 and " + MAX_ITEMS + " items");
+        }
         List<OrderItem> items = new ArrayList<OrderItem>(jsonItems.size());
         for (JsonObject jsonItem : jsonItems.getValuesAs(JsonObject.class)) {
+            int quantity = jsonItem.getInt("quantity");
+            if (quantity < 0 || quantity > MAX_QUANTITY) {
+                throw new IllegalArgumentException("order item quantity out of bounds: " + quantity);
+            }
             OrderItem oi = new OrderItem();
-            oi.setProductId(jsonItem.getString("productSku"));
-            oi.setQuantity(jsonItem.getInt("quantity"));
+            oi.setProductId(boundedString(jsonItem, "productSku"));
+            oi.setQuantity(quantity);
             items.add(oi);
         }
-        order.setItemList(items); 
+        order.setItemList(items);
         return order;
     }
 
-
+    private static String boundedString(JsonObject object, String key) {
+        String value = object.getString(key, "");
+        if (value.length() > MAX_STRING_LENGTH) {
+            throw new IllegalArgumentException(key + " exceeds " + MAX_STRING_LENGTH + " characters");
+        }
+        return value;
+    }
 }

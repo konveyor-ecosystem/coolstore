@@ -1,0 +1,72 @@
+# Supporting services (task 5.3): PostgreSQL, AMQ Broker (Artemis, AMQP), Keycloak with realm `eap`
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: coolstore-dev}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+      - name: postgres
+        image: registry.redhat.io/rhel9/postgresql-15:latest
+        env: [{name: POSTGRESQL_DATABASE, value: coolstore}, {name: POSTGRESQL_USER, value: coolstore}, {name: POSTGRESQL_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: DB_PASSWORD}}}]
+        ports: [{containerPort: 5432}]
+        volumeMounts: [{name: pgdata, mountPath: /var/lib/pgsql/data}]
+      volumes: [{name: pgdata, emptyDir: {}}] # replace with PVC for persistence
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: coolstore-dev}
+spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: amq-broker, namespace: coolstore-dev}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: amq-broker}}
+  template:
+    metadata: {labels: {app: amq-broker}}
+    spec:
+      containers:
+      - name: artemis
+        image: quay.io/artemiscloud/activemq-artemis-broker:1.0.25
+        env: [{name: AMQ_USER, value: artemis}, {name: AMQ_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: AMQP_PASSWORD}}}, {name: AMQ_EXTRA_ARGS, value: "--no-autotune"}]
+        ports: [{containerPort: 5672}, {containerPort: 8161}] # AMQP acceptor enabled by default; address `orders` uses MULTICAST routing (topic)
+---
+apiVersion: v1
+kind: Service
+metadata: {name: amq-broker, namespace: coolstore-dev}
+spec: {selector: {app: amq-broker}, ports: [{name: amqp, port: 5672}, {name: web, port: 8161}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: keycloak-realm, namespace: coolstore-dev}
+data:
+  realm-export.json: |
+    # import: oc create configmap keycloak-realm --from-file=realm-export.json=../realm-export.json
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: keycloak, namespace: coolstore-dev}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: keycloak}}
+  template:
+    metadata: {labels: {app: keycloak}}
+    spec:
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:20.0.5
+        args: ["start-dev", "--import-realm"]
+        env: [{name: KEYCLOAK_ADMIN, value: admin}, {name: KEYCLOAK_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: KC_ADMIN_PASSWORD}}}, {name: KC_HTTP_ENABLED, value: "true"}, {name: KC_HOSTNAME_STRICT, value: "false"}]
+        ports: [{containerPort: 8080}]
+        volumeMounts: [{name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}]
+      volumes: [{name: realm, configMap: {name: keycloak-realm}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: keycloak, namespace: coolstore-dev}
+spec: {selector: {app: keycloak}, ports: [{port: 8080}]}

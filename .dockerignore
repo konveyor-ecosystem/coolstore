@@ -1,0 +1,8 @@
+target/
+.git/
+.vscode/
+.github/
+mig-plan-workspace/
+mig-prompt-workspace/
+*.md
+migration_plan.json

@@ -1,0 +1,22 @@
+# Tekton pipeline (task 5.5): build -> Trivy scan -> push to internal registry -> deploy
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata: {name: coolstore-ci, namespace: coolstore-dev}
+spec:
+  workspaces: [{name: source}]
+  tasks:
+  - name: fetch
+    taskRef: {resolver: git, params: [{name: url, value: https://github.com/konveyor-ecosystem/coolstore.git}, {name: revision, value: main}]}
+  - name: build-and-push
+    runAfter: [fetch]
+    taskRef: {resolver: cluster, params: [{name: kind, value: task}, {name: name, value: buildah}]}
+    workspaces: [{name: source, workspace: source}]
+    params: [{name: IMAGE, value: image-registry.openshift-image-registry.svc:5000/coolstore-dev/coolstore:latest}, {name: CONTEXTDIR, value: .}, {name: DOCKERFILE, value: ./Containerfile}]
+  - name: trivy-scan
+    runAfter: [build-and-push]
+    taskRef: {resolver: cluster, params: [{name: kind, value: task}, {name: name, value: trivy-scan}]}
+    params: [{name: image-ref, value: image-registry.openshift-image-registry.svc:5000/coolstore-dev/coolstore:latest}, {name: severity, value: CRITICAL,HIGH}]
+  - name: deploy
+    runAfter: [trivy-scan]
+    taskRef: {resolver: cluster, params: [{name: kind, value: task}, {name: name, value: openshift-client}]}
+    params: [{name: SCRIPT, value: oc apply -k /workspace/source/openshift && oc rollout status deploy/coolstore}]

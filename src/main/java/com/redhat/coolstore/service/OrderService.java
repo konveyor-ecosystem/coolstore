@@ -4,58 +4,65 @@ import com.enterprise.audit.logging.config.AuditConfiguration;
 import com.enterprise.audit.logging.exception.AuditLoggingException;
 import com.enterprise.audit.logging.service.FileSystemAuditLogger;
 import com.redhat.coolstore.model.Order;
+
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
-import javax.annotation.PostConstruct;
-import javax.annotation.PreDestroy;
-import javax.ejb.Stateless;
-import javax.inject.Inject;
-import javax.persistence.EntityManager;
-import javax.persistence.criteria.CriteriaBuilder;
-import javax.persistence.criteria.CriteriaQuery;
-import javax.persistence.criteria.Root;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
+import jakarta.transaction.Transactional;
 
-@Stateless
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/** Formerly @Stateless EJB; now an @ApplicationScoped CDI bean with vendored audit logging. */
+@ApplicationScoped
 public class OrderService {
 
-  @Inject
-  private EntityManager em;
+    @Inject
+    EntityManager em;
 
-  public void save(Order order) {
-    em.persist(order);
-  }
+    @ConfigProperty(name = "audit.logging.directory", defaultValue = "./device-inventory-audit-logs")
+    String auditLogDirectory;
 
-  public List<Order> getOrders() {
-    CriteriaBuilder cb = em.getCriteriaBuilder();
-    CriteriaQuery<Order> criteria = cb.createQuery(Order.class);
-    Root<Order> member = criteria.from(Order.class);
-    criteria.select(member);
-    return em.createQuery(criteria).getResultList();
-  }
+    @ConfigProperty(name = "audit.logging.auto-create-directory", defaultValue = "true")
+    boolean autoCreateAuditDirectory;
 
-  public Order getOrderById(long id) {
-    return em.find(Order.class, id);
-  }
+    private FileSystemAuditLogger auditLogger;
 
-  private FileSystemAuditLogger auditLogger;
-
-  @PostConstruct
-  public void init() throws AuditLoggingException {
-    // Initialize audit logger
-    AuditConfiguration config = new AuditConfiguration();
-    config.setLogDirectory("./device-inventory-audit-logs");
-    config.setAutoCreateDirectory(true);
-    auditLogger = new FileSystemAuditLogger(config);
-
-  }
-
-  @PreDestroy
-  public void cleanup() throws AuditLoggingException {
-    if (auditLogger != null) {
-      auditLogger.close();
+    @Transactional
+    public void save(Order order) {
+        em.persist(order);
     }
-  }
 
+    public List<Order> getOrders() {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Order> criteria = cb.createQuery(Order.class);
+        Root<Order> member = criteria.from(Order.class);
+        criteria.select(member);
+        return em.createQuery(criteria).getResultList();
+    }
+
+    public Order getOrderById(long id) {
+        return em.find(Order.class, id);
+    }
+
+    @PostConstruct
+    public void init() throws AuditLoggingException {
+        AuditConfiguration config = new AuditConfiguration();
+        config.setLogDirectory(auditLogDirectory);
+        config.setAutoCreateDirectory(autoCreateAuditDirectory);
+        auditLogger = new FileSystemAuditLogger(config);
+    }
+
+    @PreDestroy
+    public void cleanup() throws AuditLoggingException {
+        if (auditLogger != null) {
+            auditLogger.close();
+        }
+    }
 }

@@ -1,3 +1,7 @@
+# CoolStore — kustomize manifest set
+# Apply: oc apply -k openshift/
+# (Requires openshift/secret-template.yml values to be filled in first, or an
+#  existing coolstore-secrets Secret created via `oc create secret ...`.)
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: coolstore
@@ -5,3 +9,12 @@ resources:
   - secret-template.yml
   - support-services.yml
   - deployment.yml
+configMapGenerator:
+  # Keycloak realm 'eap' (public client 'eap-app') — replaces the manual
+  # `oc create configmap keycloak-realm --from-file=realm-export.json`
+  - name: keycloak-realm
+    files:
+      - realm-export.json=../realm-export.json
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: coolstore

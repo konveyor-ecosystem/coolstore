@@ -4,3 +4,6 @@ target
 .idea
 .settings
 .vscode
+
+# rgctl graph analysis cache (regenerate: rgctl discover . --with-cfg --with-security --with-taint --with-harmonic)
+.rgctl/

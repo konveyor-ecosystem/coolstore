@@ -1,0 +1,82 @@
+# CoolStore Monolith — local development environment (podman-compose / docker-compose)
+# Mirrors the OpenShift deployment (openshift/): app + PostgreSQL + Keycloak + AMQ Broker.
+#
+#   podman-compose up -d        # start
+#   podman-compose logs -f app  # follow app logs
+#   podman-compose down         # stop (add -v to wipe volumes)
+#
+# App:      http://localhost:8080  (SPA + /services/* REST API)
+# Keycloak: http://localhost:8081  (admin/admin, realm 'eap' auto-imported)
+version: "3.8"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: coolstore-monolith:latest
+    ports:
+      - "8080:8080"
+    environment:
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://db:5432/coolstore
+      QUARKUS_DATASOURCE_USERNAME: coolstore
+      QUARKUS_DATASOURCE_PASSWORD: coolstore
+      KEYCLOAK_URL: http://keycloak:8080
+      AMQP_HOST: amq-broker
+      AMQP_PORT: "5672"
+      AMQP_USERNAME: admin
+      AMQP_PASSWORD: admin
+      AUDIT_STREAM_HOST: audit-collector   # no local collector; app tolerates failed connects
+      AUDIT_STREAM_PORT: "9999"
+    depends_on:
+      - db
+      - keycloak
+      - amq-broker
+    networks:
+      - coolstore
+
+  db:
+    image: registry.redhat.io/rhel8/postgresql-13:latest
+    environment:
+      POSTGRESQL_USER: coolstore
+      POSTGRESQL_PASSWORD: coolstore
+      POSTGRESQL_DATABASE: coolstore
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/pgsql/data
+    networks:
+      - coolstore
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:20.0.5
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    networks:
+      - coolstore
+
+  amq-broker:
+    image: quay.io/artemiscloud/activemq-artemis-broker:latest
+    environment:
+      AMQ_USER: admin
+      AMQ_PASSWORD: admin
+      # 'orders' address is MULTICAST: both consumers receive every order (JMS topic semantics)
+      AMQ_EXTRA_ARGS: "--no-autotune --http 0.0.0.0:8161 --mapped --relax-jolokia"
+    ports:
+      - "5672:5672"
+      - "8161:8161"
+    networks:
+      - coolstore
+
+volumes:
+  postgres-data:
+
+networks:
+  coolstore:
+    driver: bridge

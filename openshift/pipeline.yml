@@ -1,0 +1,159 @@
+# CoolStore CI/CD — OpenShift Pipelines (Tekton)
+# Pipeline: git-clone -> buildah (build + push to internal registry) -> Trivy scan -> deploy (kustomize)
+#
+# One-time setup:
+#   oc -n coolstore apply -f openshift/pipeline.yml
+#   tkn -n coolstore pipeline start coolstore-ci \
+#     -w name=shared-workspace,claimName=coolstore-source-pvc \
+#     -p repo-url=https://github.com/konveyor-ecosystem/coolstore.git \
+#     -p revision=<branch> -p image-name=coolstore-monolith -p namespace=coolstore -p api-server=""
+#
+# Requires ClusterTasks from OpenShift Pipelines: git-clone, buildah (installed by default).
+apiVersion: tekton.dev/v1beta1
+kind: Pipeline
+metadata:
+  name: coolstore-ci
+  labels:
+    app.kubernetes.io/part-of: coolstore
+spec:
+  description: Build, scan and deploy the CoolStore Quarkus monolith
+  params:
+    - name: repo-url
+      type: string
+      description: Application Git repository
+      default: https://github.com/konveyor-ecosystem/coolstore.git
+    - name: revision
+      type: string
+      description: Git revision (branch, tag or SHA)
+      default: main
+    - name: image-name
+      type: string
+      description: Image name (pushed to the internal registry)
+      default: coolstore-monolith
+    - name: namespace
+      type: string
+      description: Target namespace for deployment
+      default: coolstore
+    - name: api-server
+      type: string
+      description: Cluster API server URL (empty = in-cluster)
+      default: ""
+  workspaces:
+    - name: shared-workspace
+      description: Shared source workspace between tasks
+  tasks:
+    - name: fetch-source
+      taskRef:
+        name: git-clone
+        kind: ClusterTask
+      params:
+        - name: url
+          value: $(params.repo-url)
+        - name: revision
+          value: $(params.revision)
+        - name: deleteExisting
+          value: "true"
+      workspaces:
+        - name: output
+          workspace: shared-workspace
+    - name: build-image
+      taskRef:
+        name: buildah
+        kind: ClusterTask
+      runAfter:
+        - fetch-source
+      params:
+        - name: IMAGE
+          value: image-registry.openshift-image-registry.svc:5000/$(params.namespace)/$(params.image-name):$(params.revision)
+        - name: DOCKERFILE
+          value: ./Containerfile
+        - name: CONTEXT
+          value: .
+        - name: TLSVERIFY
+          value: "false"
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+    - name: scan-image
+      runAfter:
+        - build-image
+      taskRef:
+        name: trivy-scan
+      params:
+        - name: image
+          value: image-registry.openshift-image-registry.svc:5000/$(params.namespace)/$(params.image-name):$(params.revision)
+        - name: severity
+          value: HIGH,CRITICAL
+    - name: deploy
+      runAfter:
+        - scan-image
+      taskRef:
+        name: kustomize-deploy
+      params:
+        - name: namespace
+          value: $(params.namespace)
+        - name: api-server
+          value: $(params.api-server)
+      workspaces:
+        - name: source
+          workspace: shared-workspace
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: trivy-scan
+  labels:
+    app.kubernetes.io/part-of: coolstore
+spec:
+  description: Trivy vulnerability scan; fails on HIGH/CRITICAL findings (gate)
+  params:
+    - name: image
+      type: string
+    - name: severity
+      type: string
+      default: HIGH,CRITICAL
+  steps:
+    - name: scan
+      image: docker.io/aquasec/trivy:latest
+      script: |
+        #!/bin/sh
+        set -e
+        echo "Scanning $(params.image) (severity: $(params.severity))"
+        trivy image --exit-code 1 --severity $(params.severity) --no-progress $(params.image)
+      securityContext:
+        runAsNonRoot: true
+        capabilities:
+          drop: ["ALL"]
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: kustomize-deploy
+  labels:
+    app.kubernetes.io/part-of: coolstore
+spec:
+  description: Apply openshift/ kustomization (secrets must exist beforehand)
+  params:
+    - name: namespace
+      type: string
+    - name: api-server
+      type: string
+      default: ""
+  workspaces:
+    - name: source
+  steps:
+    - name: deploy
+      image: image-registry.openshift-image-registry.svc:5000/openshift/cli:latest
+      script: |
+        #!/bin/bash
+        set -e
+        if [ -n "$(params.api-server)" ]; then
+          oc login --server="$(params.api-server)" --token="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+        fi
+        oc project $(params.namespace)
+        oc apply -k $(workspaces.source.path)/openshift/
+        oc rollout status deployment/coolstore-monolith --timeout=300s
+      securityContext:
+        runAsNonRoot: true
+        capabilities:
+          drop: ["ALL"]

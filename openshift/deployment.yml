@@ -1,46 +1,117 @@
+# CoolStore Monolith — application workload (Deployment, Service, Route)
+# Apply via: oc apply -k openshift/
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: coolstore-monolith
-  labels: {app: coolstore-monolith}
+  labels:
+    app: coolstore-monolith
+    app.kubernetes.io/name: coolstore-monolith
+    app.kubernetes.io/part-of: coolstore
 spec:
   replicas: 2
   strategy:
     type: RollingUpdate
-    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
-    matchLabels: {app: coolstore-monolith}
+    matchLabels:
+      app: coolstore-monolith
   template:
     metadata:
-      labels: {app: coolstore-monolith}
+      labels:
+        app: coolstore-monolith
+        app.kubernetes.io/name: coolstore-monolith
+        app.kubernetes.io/part-of: coolstore
     spec:
+      # Pod-level security (restricted-v2 compatible)
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: coolstore-monolith
           image: image-registry.openshift-image-registry.svc:5000/coolstore/coolstore-monolith:latest
-          ports: [{containerPort: 8080}]
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          # Container-level security hardening
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 185            # non-root user in UBI openjdk images
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
           envFrom:
-            - configMapRef: {name: coolstore-config}
-            - secretRef: {name: coolstore-secrets}
+            - configMapRef:
+                name: coolstore-config
+            - secretRef:
+                name: coolstore-secrets
           livenessProbe:
-            httpGet: {path: /q/health/live, port: 8080}
+            httpGet:
+              path: /q/health/live
+              port: 8080
             initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           readinessProbe:
-            httpGet: {path: /q/health/ready, port: 8080}
+            httpGet:
+              path: /q/health/ready
+              port: 8080
             initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
-            requests: {cpu: 250m, memory: 512Mi}
-            limits: {cpu: "1", memory: 1Gi}
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          # Writable paths for readOnlyRootFilesystem
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: coolstore-monolith, labels: {app: coolstore-monolith}}
+metadata:
+  name: coolstore-monolith
+  labels:
+    app: coolstore-monolith
 spec:
-  selector: {app: coolstore-monolith}
-  ports: [{port: 8080, targetPort: 8080}]
+  selector:
+    app: coolstore-monolith
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+  type: ClusterIP
 ---
 apiVersion: route.openshift.io/v1
 kind: Route
-metadata: {name: coolstore-monolith}
+metadata:
+  name: coolstore-monolith
+  labels:
+    app: coolstore-monolith
 spec:
-  to: {kind: Service, name: coolstore-monolith}
-  port: {targetPort: 8080}
+  to:
+    kind: Service
+    name: coolstore-monolith
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None

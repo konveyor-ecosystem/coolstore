@@ -1,17 +1,30 @@
+# Keep the build context minimal: only pom.xml, local-maven-repo/ and src/ are COPYed.
+# Everything else must never enter the image or the context tarball.
 .git
-target
+.gitignore
 .github
 .vscode
 .project
-.idea
 .classpath
+.idea
 .settings
+.rgctl
+.konveyor
 docs
 openshift
+rules
+assets
 scripts
+tests
 mig-plan-workspace
 mig-prompt-workspace
 mig-execute-workspace
+realm-export.json
 migration_plan.json
-.konveyor
+Containerfile
+Containerfile.*
+Dockerfile
+podman-compose.yml
 *.md
+*.log
+target

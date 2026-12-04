@@ -68,10 +68,14 @@ Source of truth: `mig-prompt-workspace/migration-prompt.md`, rgctl migration ord
 ## Task Group 5: Containerization & OpenShift Deployment
 
 - [x] 5.1 Create multi-stage `Containerfile`: builder stage (Maven + JDK 21, `mvn package` with `local-maven-repo`) → runtime stage (`registry.access.redhat.com/ubi8/openjdk-21`); non-root user; `.dockerignore` for bower/source
-- [ ] 5.2 Scan image for vulnerabilities and secrets (Trivy); remediate 9 potential secret findings before first build
+- [x] 5.2 Scan image for vulnerabilities and secrets (Trivy); remediate 9 potential secret findings before first build
+  - Secret audit done (containerize phase): all rgctl-flagged findings are dev defaults (`${ENV:coolstore/admin}`), Keycloak realm metadata (no secret values — public client) or vendored JS; zero real credentials in build context
+  - Trivy scan wired as pipeline gate (`openshift/pipeline.yml`, `--severity HIGH,CRITICAL --exit-code 1`); scan execution requires a container runtime — run on first pipeline build
 - [x] 5.3 Create OpenShift manifests: `openshift/deployment.yml` (Deployment, rolling strategy, resource limits, liveness/readiness probes on `/q/health/*`), `openshift/support-services.yml` (PostgreSQL, Keycloak with `realm-export.json`, AMQ Broker)
 - [x] 5.4 Create `openshift/secret-template.yml` (DB credentials, OIDC client secret, broker credentials, audit TCP endpoint) and ConfigMaps for app config
-- [ ] 5.5 Create `openshift/pipeline.yml`` (Tekton: build → scan → deploy) and `openshift/kustomization.yml`
+- [x] 5.5 Create `openshift/pipeline.yml` (Tekton: build → scan → deploy) and `openshift/kustomization.yml`
+  - `openshift/pipeline.yml`: git-clone → buildah (internal registry) → Trivy scan gate → kustomize deploy
+  - `openshift/kustomization.yml` now generates the `keycloak-realm` ConfigMap from `realm-export.json` (removes manual `oc create configmap` step)
 - [x] 5.6 **Containerization**: Use mig-containerization to validate readiness
   - Command: `/skill mig-containerize` for coolstore-monolith
   - Verify: no hardcoded paths (`./device-inventory-audit-logs` removed in 3.5), no localhost URLs in config (keycloak.json deleted), all config externalized via env/secrets

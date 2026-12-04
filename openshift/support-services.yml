@@ -253,3 +253,26 @@ spec:
     - name: amqp
       port: 5672
       targetPort: 5672
+---
+# Keycloak Route (added by mig-deploy): the AngularJS SPA performs browser OIDC
+# against realm 'eap' (keycloak.json auth-server-url) and needs Keycloak
+# reachable from outside the cluster. Backend token validation keeps using the
+# in-cluster service URL (KEYCLOAK_URL env in coolstore-config).
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: keycloak
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: coolstore
+spec:
+  to:
+    kind: Service
+    name: keycloak
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None

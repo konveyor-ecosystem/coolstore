@@ -44,6 +44,19 @@ trivy image --severity HIGH,CRITICAL coolstore-monolith:latest   # optional scan
 
 ## Deploy to OpenShift
 
+One command (prerequisites, namespace, dependencies, image build/push,
+ordered manifest apply, rollout, health verification, report):
+
+```bash
+scripts/deploy.sh                                  # dev/test: generates random credentials
+scripts/deploy.sh --secrets-file /etc/coolstore/secrets.env   # production secrets
+scripts/verify-deployment.sh -n coolstore          # re-run health checks any time
+scripts/smoke-test.sh -n coolstore                 # E2E: browse -> cart -> checkout -> order
+scripts/perf-baseline.sh -n coolstore              # startup/RSS/latency baseline
+```
+
+Or step by step:
+
 ```bash
 oc new-project coolstore
 

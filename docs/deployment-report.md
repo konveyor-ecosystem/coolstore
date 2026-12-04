@@ -188,3 +188,71 @@ oc rollout undo deployment/coolstore-monolith --to-revision=2
 2. ⏳ Run pipeline on a real cluster (build → scan → deploy → E2E smoke, tasks 6.2–6.4)
 3. ⏳ Performance baseline (< 5s startup vs EAP) on cluster
 4. ⏳ Pin support-service image tags; consider External Secrets operator
+
+---
+
+# Deployment Report: CoolStore Monolith
+
+**Phase**: 6 — Deployment & Verification (mig-deploy)
+**Branch**: `konveyor/migration-1796399790`
+**Date**: 2026-12-04
+
+## Executive Summary
+
+- **Artifacts**: `scripts/deploy.sh` (full mig-deploy workflow), `scripts/verify-deployment.sh` (step 9 health verification), `scripts/smoke-test.sh` (task 6.3 E2E), `scripts/perf-baseline.sh` (task 6.2)
+- **Topology gap closed**: Keycloak Route added to `openshift/support-services.yml` — the AngularJS SPA performs browser OIDC and needs Keycloak reachable externally (flagged as known issue in the Phase 5 report)
+- **Validation**: `bash -n` all scripts; full `--dry-run` of `deploy.sh` (all 10 steps planned correctly); YAML structure of modified manifests verified; no rgctl cluster/podman in this sandbox — scripts are ready to run against a real cluster with `oc` access
+
+## Graph Analysis (rgctl, mig-rgctl deploy profile)
+
+Re-indexed with `rgctl discover . --with-cfg --with-security --with-taint --with-harmonic`:
+29,079 nodes / 88,112 edges / 19,174 communities (modularity 0.74). Findings used for verification:
+
+- **REST endpoints** (JAX-RS under `@ApplicationPath("/services")`): `GET/POST /services/products[/{itemId}]`, `GET/POST/DELETE /services/cart/{cartId}[...]`, `GET /services/orders[/{orderId}]` — baked into `verify-deployment.sh` § 9.4 and exercised by `smoke-test.sh`
+- **Auth policy** (`application.properties`): `/services/*` requires OIDC Bearer (realm `eap`, public client `eap-app`); `/q/health/*` public — so **401 without a token is a PASS** for reachability, and the smoke test creates a dedicated `eap-smoke` client + `smoke-user` (random password) via the Keycloak admin API to obtain tokens
+- **Async order flow**: checkout → AMQP multicast `orders` → `OrderServiceMDB` (persist + `ORDER_CREATED` audit event over TCP) + `InventoryNotificationMDB` (inventory decrement via transactional `CatalogService.updateInventoryItems`)
+- **Dependencies**: PostgreSQL (5432), Keycloak (8081), AMQ Broker (5672), optional audit-collector (9999)
+
+## Deploy Workflow (scripts/deploy.sh)
+
+Implements the mig-deploy skill, step by step:
+
+| Step | Implementation |
+|---|---|
+| 1 Prerequisites | `oc` + login, containerization artifacts, rgctl index (optional) |
+| 2 Namespace | create if missing (default `coolstore`) |
+| 3 Dependency detection | parsed from `openshift/support-services.yml` (postgresql DB, keycloak IdP, amq-broker MQ) |
+| 4 Dependency check | existing vs missing (`oc get deployment/statefulset`) |
+| 5 Missing dependencies | apply `support-services.yml`, wait for ready pods (300s each); `--skip-deps` for external/managed services (Helm/Operator alternatives documented) |
+| 6 Build + push | podman/docker → internal registry (`oc whoami -t` login); `--skip-build` when Tekton pipeline built the image |
+| 7 Ordered apply | Secret → ConfigMaps (incl. rendered `keycloak-realm`) → dependencies → app → Route |
+| 8 Rollout | `oc rollout status` (300s) with pod/logs diagnostics on failure |
+| 9 Verification | delegates to `verify-deployment.sh` |
+| 10 Report | cluster/namespace/image/replicas/route, rollback + next steps |
+
+**Secret handling** (safe-order rationale): manifests are applied individually in dependency order instead of `oc apply -k`, because the kustomization includes `secret-template.yml` whose `CHANGE_ME` placeholders would overwrite real in-cluster Secret values on re-apply. If `coolstore-secrets` does not exist, `deploy.sh` renders it to a `chmod 600` temp file (never committed) with values from `--secrets-file` (KEY=VALUE) or randomly generated credentials (dev/test; printed retrieval command). `QUARKUS_DATASOURCE_USERNAME` stays `coolstore` to match `POSTGRESQL_USER` in the PostgreSQL StatefulSet.
+
+## Verification Artifacts
+
+- **`scripts/verify-deployment.sh`** — 9.1 pod status (app + deps), 9.2 Service endpoints, 9.3 Route + health (200), 9.4 graph-derived API endpoints (401 = OIDC enforced; 200 with `--token`), 9.5 TCP connectivity from an app pod to all dependencies, 9.6 **Flyway** `flyway_schema_history` (V1_1, V1_2) + seeded `PRODUCT`/`INVENTORY` rows (task 6.4). Non-zero exit on any FAIL.
+- **`scripts/smoke-test.sh`** — task 6.3 E2E: health gate → token acquisition (Keycloak admin API; dedicated smoke client/user) → catalog browse → add to cart (`cartItemTotal` > 0) → checkout → order persisted (poll `/services/orders`, match `productId`) → inventory decrement (psql before/after) → audit event (if `audit-collector` deployed).
+- **`scripts/perf-baseline.sh`** — task 6.2: Quarkus startup (log line, target < 5s, EAP 7.4 reference ~45s), RSS (`oc adm top`), endpoint latency avg/min/p95/max (20 samples). Markdown output.
+
+## Known Issues and Limitations
+
+1. **Not executed against a live cluster** — this sandbox has no `oc`/container runtime; scripts are validated (syntax + full dry-run plan) and ready to run. Cluster run remains task 6.2–6.4 execution.
+2. **Inventory decrement is advisory** in `InventoryNotificationMDB` for items below the low-stock threshold — the smoke test reports unchanged quantity as informational, only unexpected values fail.
+3. **Smoke user/client** (`eap-smoke`/`smoke-user`) remain in realm `eap` after the run (random password per run) — delete via Keycloak admin if unwanted.
+4. **Keycloak Route is HTTP (edge-terminated)** for token endpoints; SPA `keycloak.json` `auth-server-url` still needs the external route URL (Phase 5 known issue).
+
+## Rollback
+
+```bash
+oc rollout undo deployment/coolstore-monolith -n coolstore
+```
+
+## Updated Next Steps
+
+1. ✅ Deployment artifacts complete (Phase 6 scripts + Keycloak Route)
+2. ⏳ Run `scripts/deploy.sh` on a real cluster, then `smoke-test.sh` / `perf-baseline.sh` (tasks 6.2–6.4)
+3. ⏳ Pin support-service image tags; consider External Secrets operator

@@ -1,3 +1,6 @@
+# Prerequisites (scripts/deploy.sh creates both automatically; manual: see docs/deployment-report.md):
+#   - Secret `coolstore-secrets` (template: secret-template.yml; real values imperative-only)
+#   - ConfigMap `keycloak-realm` from realm-export.json at the repo root
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: coolstore-dev

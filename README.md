@@ -24,9 +24,20 @@ plus Docker-guarded integration tests (`PostgresSchemaParityIT`, `KeycloakOidcIT
 JaCoCo coverage: `target/site/jacoco/index.html`.
 
 ## Deploy (OpenShift)
-`oc apply -k openshift/` — app Deployment/Service/Route/ConfigMap/Secret, PostgreSQL, AMQ Broker,
-Keycloak (realm `eap`), plus Tekton CI pipeline (build → Trivy scan → registry → deploy).
-See `docs/migration-notes.md` for the full migration record, secret rotation runbook and EAP rollback path.
+```bash
+./scripts/deploy.sh        # prereqs -> secrets -> realm -> deps -> app -> rollout -> verify
+./scripts/verify-deployment.sh -n coolstore-dev   # standalone health verification
+```
+One-command, idempotent deployment (mig-deploy): generates the `coolstore-secrets`
+Secret if missing (never overwrites — rotation runbook in `docs/migration-notes.md`),
+upserts the Keycloak realm ConfigMap from `realm-export.json`, deploys PostgreSQL /
+AMQ Broker / Keycloak from `openshift/support-services.yml`, applies the app
+(`openshift/deployment.yml`: ConfigMap + Deployment + Service + TLS Route) and waits
+for rollout. Plain-manual path: create the secret + realm ConfigMap first (see
+`openshift/secret-template.yml` / `openshift/kustomization.yml`), then `oc apply -k openshift/`.
+Tekton CI pipeline (build → Trivy scan → registry → deploy) in `openshift/pipeline.yml`.
+Full details, endpoint inventory and rollback: `docs/deployment-report.md`; migration
+record and EAP rollback path: `docs/migration-notes.md`.
 
 ## Removed dependencies (migration record)
 - `weblogic.*` shim classes (application lifecycle, NonCatalogLogger) → Quarkus `StartupEvent`/JBoss Logging

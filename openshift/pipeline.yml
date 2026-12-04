@@ -19,4 +19,5 @@ spec:
   - name: deploy
     runAfter: [trivy-scan]
     taskRef: {resolver: cluster, params: [{name: kind, value: task}, {name: name, value: openshift-client}]}
-    params: [{name: SCRIPT, value: oc apply -k /workspace/source/openshift && oc rollout status deploy/coolstore}]
+    # Realm ConfigMap from source; Secret `coolstore-secrets` must pre-exist in the namespace
+    params: [{name: SCRIPT, value: oc create configmap keycloak-realm --from-file=realm-export.json=/workspace/source/realm-export.json --dry-run=client -o yaml | oc apply -f - && oc apply -k /workspace/source/openshift && oc rollout status deploy/coolstore}]

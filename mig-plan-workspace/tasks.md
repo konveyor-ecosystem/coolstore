@@ -76,3 +76,11 @@ Task breakdown for CoolStore Monolith (Java EE 7 on JBoss EAP 7.4) → Quarkus 3
 > Integration skills (mig-test-gen/mig-containerize/mig-deploy) were unavailable and replaced by
 > executor-authored equivalents. Docker was unavailable in the execution environment, so
 > Testcontainers-based ITs self-skip (in-memory/H2 profiles used); a full `mvn verify` should be run in CI.
+>
+> mig-deploy note (2026-12-04): dedicated deployment automation added — `scripts/deploy.sh`
+> (idempotent ordered deployment: secrets → realm → deps → app → rollout → verify → report) and
+> `scripts/verify-deployment.sh` (pod/service/route/graph-driven endpoint/dependency-connectivity
+> checks). Secret template moved to `openshift/secret-template.yml`; Keycloak realm ConfigMap is
+> upserted from `realm-export.json` by the script (placeholder removed). No `oc`/cluster in the
+> migration environment, so the deployment was validated offline only — see
+> `docs/deployment-report.md` and run `./scripts/deploy.sh` against a cluster.

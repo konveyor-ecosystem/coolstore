@@ -87,14 +87,11 @@ spec:
   selector: {app: amq-broker}
   ports: [{name: amqp, port: 5672}, {name: web, port: 8161}]
 ---
-# Realm import: create BEFORE `oc apply -k openshift/`, run from the repo root:
-#   oc create configmap keycloak-realm --from-file=realm-export.json=realm-export.json
-apiVersion: v1
-kind: ConfigMap
-metadata: {name: keycloak-realm, namespace: coolstore-dev}
-data:
-  realm-export.json: |
-    # placeholder - see instruction above (realm `eap`, client `eap-app`)
+# Realm import (mig-deploy): the `keycloak-realm` ConfigMap is created from the
+# real realm-export.json at the repo root BEFORE Keycloak pods start.
+# scripts/deploy.sh does this automatically; manually (from the repo root):
+#   oc create configmap keycloak-realm --from-file=realm-export.json=realm-export.json \
+#     --dry-run=client -o yaml | oc apply -f -
 ---
 apiVersion: apps/v1
 kind: Deployment

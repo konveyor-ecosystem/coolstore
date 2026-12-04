@@ -1,6 +1,9 @@
-# CoolStore Quarkus app: ConfigMap, Secret template, Deployment, Service, Route.
+# CoolStore Quarkus app: ConfigMap, Deployment, Service, Route.
 # Hardened per mig-containerize: non-root, read-only root filesystem, dropped
 # capabilities, seccomp RuntimeDefault, TLS edge termination, probes, resources.
+# NOTE (mig-deploy): the Secret template moved to secret-template.yml so
+# `oc apply`/kustomize can never overwrite real credentials. Real secrets are
+# created imperatively (scripts/deploy.sh generates them if missing).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -18,18 +21,6 @@ data: # non-sensitive configuration only
   OIDC_CLIENT_ID: eap-app
   OIDC_ENABLED: "true"
   JAVA_OPTS: -Dquarkus.http.host=0.0.0.0 -Djava.util.logging.manager=org.jboss.logmanager.LogManager -XX:MaxRAMPercentage=75.0
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: coolstore-secrets
-  namespace: coolstore-dev
-type: Opaque
-stringData: # fill via `oc create secret ... --from-literal` or sealed secrets - NEVER commit real values
-  DB_USERNAME: CHANGEME
-  DB_PASSWORD: CHANGEME
-  AMQP_PASSWORD: CHANGEME
-  KC_ADMIN_PASSWORD: CHANGEME
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -1,24 +1,26 @@
 package com.redhat.coolstore.utils;
 
-import weblogic.application.ApplicationLifecycleEvent;
-import weblogic.application.ApplicationLifecycleListener;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.Startup;
+import jakarta.enterprise.event.Shutdown;
 
-import javax.inject.Inject;
-import java.util.logging.Logger;
+import org.jboss.logging.Logger;
 
-public class StartupListener extends ApplicationLifecycleListener {
+/**
+ * Migrated from the WebLogic ApplicationLifecycleListener (weblogic.application
+ * shim classes deleted) to a Quarkus/ArC lifecycle observer.
+ */
+@ApplicationScoped
+public class StartupListener {
 
-    @Inject
-    Logger log;
+    private static final Logger log = Logger.getLogger(StartupListener.class);
 
-    @Override
-    public void postStart(ApplicationLifecycleEvent evt) {
+    void onStart(@Observes Startup event) {
         log.info("AppListener(postStart)");
     }
 
-    @Override
-    public void preStop(ApplicationLifecycleEvent evt) {
+    void onStop(@Observes Shutdown event) {
         log.info("AppListener(preStop)");
     }
-
 }

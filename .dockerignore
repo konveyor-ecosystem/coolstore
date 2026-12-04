@@ -1,0 +1,17 @@
+.git
+target
+.github
+.vscode
+.project
+.idea
+.classpath
+.settings
+docs
+openshift
+scripts
+mig-plan-workspace
+mig-prompt-workspace
+mig-execute-workspace
+migration_plan.json
+.konveyor
+*.md

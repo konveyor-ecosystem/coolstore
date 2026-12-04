@@ -1,0 +1,80 @@
+# Support services: PostgreSQL, Keycloak (realm eap), AMQ Broker (Artemis)
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgresql}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgresql}}
+  template:
+    metadata: {labels: {app: postgresql}}
+    spec:
+      containers:
+        - name: postgresql
+          image: registry.redhat.io/rhel8/postgresql-13:latest
+          env:
+            - {name: POSTGRESQL_USER, value: coolstore}
+            - {name: POSTGRESQL_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: QUARKUS_DATASOURCE_PASSWORD}}}
+            - {name: POSTGRESQL_DATABASE, value: coolstore}
+          ports: [{containerPort: 5432}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgresql}
+spec:
+  selector: {app: postgresql}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: keycloak}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: keycloak}}
+  template:
+    metadata: {labels: {app: keycloak}}
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:20.0.5
+          args: ["start-dev", "--import-realm"]
+          env:
+            - {name: KEYCLOAK_ADMIN, value: admin}
+            - {name: KEYCLOAK_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: KEYCLOAK_ADMIN_PASSWORD}}}
+          ports: [{containerPort: 8080, name: http}]
+          volumeMounts: [{name: realm-config, mountPath: /opt/keycloak/data/import}]
+      volumes:
+        - name: realm-config
+          configMap: {name: keycloak-realm}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: keycloak}
+spec:
+  selector: {app: keycloak}
+  ports: [{port: 8081, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: amq-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: amq-broker}}
+  template:
+    metadata: {labels: {app: amq-broker}}
+    spec:
+      containers:
+        - name: broker
+          image: quay.io/artemiscloud/activemq-artemis-broker:latest
+          env:
+            - {name: AMQ_USER, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: AMQP_USERNAME}}}
+            - {name: AMQ_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: AMQP_PASSWORD}}}
+            # 'orders' address is MULTICAST: both reactive consumers receive every order (JMS topic semantics)
+            - {name: AMQ_EXTRA_ARGS, value: "--no-autotune --http 0.0.0.0:8161 --mapped --relax-jolokia"}
+          ports: [{containerPort: 5672, name: amqp}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: amq-broker}
+spec:
+  selector: {app: amq-broker}
+  ports: [{port: 5672}]

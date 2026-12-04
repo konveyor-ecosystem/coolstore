@@ -1,72 +1,142 @@
-# Supporting services (task 5.3): PostgreSQL, AMQ Broker (Artemis, AMQP), Keycloak with realm `eap`
+# Supporting services: PostgreSQL 15 (StatefulSet + PVC), AMQ Broker (Artemis,
+# AMQP 1.0), Keycloak 20 with realm `eap`. Scoped for dev/test - see
+# docs/containerization-report.md for production recommendations.
+---
+# Headless service backing the PostgreSQL StatefulSet
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: coolstore-dev, labels: {app: postgres}}
+spec:
+  clusterIP: None
+  selector: {app: postgres}
+  ports: [{name: postgres, port: 5432, protocol: TCP}]
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata: {name: postgres, namespace: coolstore-dev}
 spec:
+  serviceName: postgres
   replicas: 1
   selector: {matchLabels: {app: postgres}}
   template:
     metadata: {labels: {app: postgres}}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
       - name: postgres
         image: registry.redhat.io/rhel9/postgresql-15:latest
-        env: [{name: POSTGRESQL_DATABASE, value: coolstore}, {name: POSTGRESQL_USER, value: coolstore}, {name: POSTGRESQL_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: DB_PASSWORD}}}]
-        ports: [{containerPort: 5432}]
-        volumeMounts: [{name: pgdata, mountPath: /var/lib/pgsql/data}]
-      volumes: [{name: pgdata, emptyDir: {}}] # replace with PVC for persistence
----
-apiVersion: v1
-kind: Service
-metadata: {name: postgres, namespace: coolstore-dev}
-spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        env:
+        - {name: POSTGRESQL_DATABASE, value: coolstore}
+        - {name: POSTGRESQL_USER, value: coolstore}
+        - name: POSTGRESQL_PASSWORD
+          valueFrom: {secretKeyRef: {name: coolstore-secrets, key: DB_PASSWORD}}
+        ports: [{name: postgres, containerPort: 5432}]
+        readinessProbe: {tcpSocket: {port: postgres}, initialDelaySeconds: 10, periodSeconds: 10}
+        livenessProbe: {tcpSocket: {port: postgres}, initialDelaySeconds: 30, periodSeconds: 10}
+        resources:
+          requests: {cpu: 250m, memory: 256Mi}
+          limits: {cpu: "1", memory: 1Gi}
+        volumeMounts:
+        - {name: postgres-storage, mountPath: /var/lib/pgsql/data}
+  volumeClaimTemplates:
+  - metadata: {name: postgres-storage}
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources: {requests: {storage: 10Gi}}
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: amq-broker, namespace: coolstore-dev}
+metadata: {name: amq-broker, namespace: coolstore-dev, labels: {app: amq-broker}}
 spec:
   replicas: 1
   selector: {matchLabels: {app: amq-broker}}
   template:
     metadata: {labels: {app: amq-broker}}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
       - name: artemis
+        # AMQP acceptor on 5672 by default; topic `orders` uses MULTICAST routing
         image: quay.io/artemiscloud/activemq-artemis-broker:1.0.25
-        env: [{name: AMQ_USER, value: artemis}, {name: AMQ_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: AMQP_PASSWORD}}}, {name: AMQ_EXTRA_ARGS, value: "--no-autotune"}]
-        ports: [{containerPort: 5672}, {containerPort: 8161}] # AMQP acceptor enabled by default; address `orders` uses MULTICAST routing (topic)
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        env:
+        - {name: AMQ_USER, value: artemis}
+        - name: AMQ_PASSWORD
+          valueFrom: {secretKeyRef: {name: coolstore-secrets, key: AMQP_PASSWORD}}
+        - {name: AMQ_EXTRA_ARGS, value: --no-autotune}
+        ports: [{name: amqp, containerPort: 5672}, {name: web, containerPort: 8161}]
+        readinessProbe: {tcpSocket: {port: amqp}, initialDelaySeconds: 15, periodSeconds: 10}
+        livenessProbe: {tcpSocket: {port: amqp}, initialDelaySeconds: 30, periodSeconds: 10}
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: 500m, memory: 1Gi}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: amq-broker, namespace: coolstore-dev}
-spec: {selector: {app: amq-broker}, ports: [{name: amqp, port: 5672}, {name: web, port: 8161}]}
+metadata: {name: amq-broker, namespace: coolstore-dev, labels: {app: amq-broker}}
+spec:
+  selector: {app: amq-broker}
+  ports: [{name: amqp, port: 5672}, {name: web, port: 8161}]
 ---
+# Realm import: create BEFORE `oc apply -k openshift/`, run from the repo root:
+#   oc create configmap keycloak-realm --from-file=realm-export.json=realm-export.json
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: keycloak-realm, namespace: coolstore-dev}
 data:
   realm-export.json: |
-    # import: oc create configmap keycloak-realm --from-file=realm-export.json=../realm-export.json
+    # placeholder - see instruction above (realm `eap`, client `eap-app`)
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: keycloak, namespace: coolstore-dev}
+metadata: {name: keycloak, namespace: coolstore-dev, labels: {app: keycloak}}
 spec:
   replicas: 1
   selector: {matchLabels: {app: keycloak}}
   template:
     metadata: {labels: {app: keycloak}}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
       - name: keycloak
         image: quay.io/keycloak/keycloak:20.0.5
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
         args: ["start-dev", "--import-realm"]
-        env: [{name: KEYCLOAK_ADMIN, value: admin}, {name: KEYCLOAK_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: coolstore-secrets, key: KC_ADMIN_PASSWORD}}}, {name: KC_HTTP_ENABLED, value: "true"}, {name: KC_HOSTNAME_STRICT, value: "false"}]
-        ports: [{containerPort: 8080}]
-        volumeMounts: [{name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}]
-      volumes: [{name: realm, configMap: {name: keycloak-realm}}]
+        env:
+        - {name: KEYCLOAK_ADMIN, value: admin}
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom: {secretKeyRef: {name: coolstore-secrets, key: KC_ADMIN_PASSWORD}}
+        - {name: KC_HTTP_ENABLED, value: "true"}
+        - {name: KC_HOSTNAME_STRICT, value: "false"}
+        ports: [{name: http, containerPort: 8080}]
+        # /realms/eap returns 200 once the realm is imported and served
+        readinessProbe: {httpGet: {path: /realms/eap, port: http}, initialDelaySeconds: 30, periodSeconds: 10}
+        livenessProbe: {httpGet: {path: /realms/eap, port: http}, initialDelaySeconds: 60, periodSeconds: 15}
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: "1", memory: 1Gi}
+        volumeMounts:
+        - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+      - name: realm
+        configMap: {name: keycloak-realm}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: keycloak, namespace: coolstore-dev}
-spec: {selector: {app: keycloak}, ports: [{port: 8080}]}
+metadata: {name: keycloak, namespace: coolstore-dev, labels: {app: keycloak}}
+spec:
+  selector: {app: keycloak}
+  ports: [{name: http, port: 8080}]

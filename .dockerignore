@@ -1,8 +1,38 @@
-target/
+# Keep the build context minimal: only pom.xml, local-maven-repo/ and src/main
+# are needed to build the image (see Containerfile COPY steps).
+
+# VCS / IDE
 .git/
+.gitignore
 .vscode/
-.github/
+.idea/
+.settings/
+.classpath
+
+# rgctl knowledge-graph artifacts (large, never needed inside the image)
+.rgctl/
+
+# MigIQ workspaces, docs and migration metadata
 mig-plan-workspace/
 mig-prompt-workspace/
-*.md
 migration_plan.json
+docs/
+*.md
+
+# Container/deploy assets not needed in the image
+Containerfile
+.dockerignore
+podman-compose.yml
+openshift/
+scripts/
+rules/
+assets/
+
+# Keycloak realm export (mounted by the Keycloak container at runtime)
+realm-export.json
+
+# Tests are skipped in the image build (-DskipTests)
+src/test/
+
+# Build output
+target/

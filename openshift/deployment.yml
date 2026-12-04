@@ -1,8 +1,13 @@
-# CoolStore Quarkus app: Deployment, Service, Route, ConfigMap, Secret template (tasks 5.2/5.4)
+# CoolStore Quarkus app: ConfigMap, Secret template, Deployment, Service, Route.
+# Hardened per mig-containerize: non-root, read-only root filesystem, dropped
+# capabilities, seccomp RuntimeDefault, TLS edge termination, probes, resources.
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: coolstore-config, namespace: coolstore-dev}
-data:
+metadata:
+  name: coolstore-config
+  namespace: coolstore-dev
+  labels: {app: coolstore}
+data: # non-sensitive configuration only
   DB_HOST: postgres
   DB_PORT: "5432"
   DB_NAME: coolstore
@@ -12,43 +17,103 @@ data:
   OIDC_AUTH_SERVER_URL: http://keycloak:8080/realms/eap
   OIDC_CLIENT_ID: eap-app
   OIDC_ENABLED: "true"
+  JAVA_OPTS: -Dquarkus.http.host=0.0.0.0 -Djava.util.logging.manager=org.jboss.logmanager.LogManager -XX:MaxRAMPercentage=75.0
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: coolstore-secrets, namespace: coolstore-dev}
+metadata:
+  name: coolstore-secrets
+  namespace: coolstore-dev
 type: Opaque
 stringData: # fill via `oc create secret ... --from-literal` or sealed secrets - NEVER commit real values
   DB_USERNAME: CHANGEME
   DB_PASSWORD: CHANGEME
   AMQP_PASSWORD: CHANGEME
+  KC_ADMIN_PASSWORD: CHANGEME
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: coolstore, namespace: coolstore-dev, labels: {app: coolstore}}
+metadata:
+  name: coolstore
+  namespace: coolstore-dev
+  labels: {app: coolstore, version: v1}
 spec:
   replicas: 2
-  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
-  selector: {matchLabels: {app: coolstore}}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: coolstore}
   template:
-    metadata: {labels: {app: coolstore}}
+    metadata:
+      labels: {app: coolstore, version: v1}
     spec:
+      # Pod-level security context
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
       - name: coolstore
         image: image-registry.openshift-image-registry.svc:5000/coolstore-dev/coolstore:latest
-        ports: [{containerPort: 8080}]
+        imagePullPolicy: Always
+        # Container-level security context (matches USER 1001 in Containerfile)
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 1001
+          capabilities: {drop: [ALL]}
+          readOnlyRootFilesystem: true
+        ports:
+        - {name: http, containerPort: 8080, protocol: TCP}
         envFrom:
         - configMapRef: {name: coolstore-config}
         - secretRef: {name: coolstore-secrets}
-        livenessProbe: {httpGet: {path: /q/health/live, port: 8080}, initialDelaySeconds: 20, periodSeconds: 10}
-        readinessProbe: {httpGet: {path: /q/health/ready, port: 8080}, initialDelaySeconds: 10, periodSeconds: 5}
-        resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: "1", memory: 1Gi}}
+        # /q/health/* is a public path in application.properties (OIDC-exempt)
+        readinessProbe:
+          httpGet: {path: /q/health/ready, port: http}
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          httpGet: {path: /q/health/live, port: http}
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {cpu: "1", memory: 1Gi}
+        # Writable /tmp (hsperfdata, temp files) - root filesystem stays read-only
+        volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: tmp
+        emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: coolstore, namespace: coolstore-dev}
-spec: {selector: {app: coolstore}, ports: [{port: 80, targetPort: 8080}]}
+metadata:
+  name: coolstore
+  namespace: coolstore-dev
+  labels: {app: coolstore}
+spec:
+  selector: {app: coolstore}
+  ports:
+  - {name: http, port: 80, targetPort: http, protocol: TCP}
+  type: ClusterIP
+  sessionAffinity: None
 ---
 apiVersion: route.openshift.io/v1
 kind: Route
-metadata: {name: coolstore, namespace: coolstore-dev}
-spec: {to: {kind: Service, name: coolstore}, port: {targetPort: 8080}}
+metadata:
+  name: coolstore
+  namespace: coolstore-dev
+  labels: {app: coolstore}
+spec:
+  to: {kind: Service, name: coolstore, weight: 100}
+  port: {targetPort: http}
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None

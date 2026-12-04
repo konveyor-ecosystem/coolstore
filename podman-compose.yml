@@ -1,0 +1,89 @@
+# Local development stack mirroring the OpenShift deployment (openshift/).
+# Images match openshift/support-services.yml so behaviour is identical.
+#
+# Usage:
+#   podman-compose up -d --build     # build image + start the full stack
+#   podman-compose logs -f app       # follow app logs
+#   podman-compose down              # stop (add -v to reset the database)
+#
+# App:        http://localhost:8080           (AngularJS UI + /services/* REST)
+# Keycloak:   http://localhost:8081           (admin/admin, realm `eap`)
+# AMQ console: http://localhost:8161          (artemis/artemis)
+version: "3.8"
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: coolstore-monolith:latest
+    ports:
+      - "8080:8080"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: coolstore
+      DB_USERNAME: coolstore
+      DB_PASSWORD: coolstore
+      AMQP_HOST: amq-broker
+      AMQP_PORT: "5672"
+      AMQP_USERNAME: artemis
+      AMQP_PASSWORD: artemis
+      OIDC_AUTH_SERVER_URL: http://keycloak:8080/realms/eap
+      OIDC_CLIENT_ID: eap-app
+      OIDC_ENABLED: "true"
+    depends_on:
+      - postgres
+      - amq-broker
+      - keycloak
+    restart: unless-stopped
+    networks:
+      - coolstore
+
+  postgres:
+    image: registry.redhat.io/rhel9/postgresql-15:latest
+    environment:
+      POSTGRESQL_DATABASE: coolstore
+      POSTGRESQL_USER: coolstore
+      POSTGRESQL_PASSWORD: coolstore
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/pgsql/data
+    networks:
+      - coolstore
+
+  amq-broker:
+    # AMQP 1.0 acceptor on 5672; topic `orders` uses MULTICAST routing
+    image: quay.io/artemiscloud/activemq-artemis-broker:1.0.25
+    environment:
+      AMQ_USER: artemis
+      AMQ_PASSWORD: artemis
+      AMQ_EXTRA_ARGS: --no-autotune
+    ports:
+      - "5672:5672"
+      - "8161:8161"
+    networks:
+      - coolstore
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:20.0.5
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    networks:
+      - coolstore
+
+volumes:
+  postgres-data:
+
+networks:
+  coolstore:
+    driver: bridge

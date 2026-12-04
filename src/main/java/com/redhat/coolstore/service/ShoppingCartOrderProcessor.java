@@ -3,13 +3,12 @@ package com.redhat.coolstore.service;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import io.smallrye.reactive.messaging.MutinyEmitter;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.jboss.logging.Logger;
 
 import com.redhat.coolstore.model.ShoppingCart;
 import com.redhat.coolstore.utils.Transformers;
-
-import io.smallrye.reactive.messaging.Emitter;
 
 /**
  * Publishes checkout orders to the `orders` address on AMQ Broker (Artemis) via
@@ -23,7 +22,7 @@ public class ShoppingCartOrderProcessor {
 
     @Inject
     @Channel("orders")
-    Emitter<String> ordersEmitter;
+    MutinyEmitter<String> ordersEmitter;
 
     public void process(ShoppingCart cart) {
         log.info("Sending order from processor: ");

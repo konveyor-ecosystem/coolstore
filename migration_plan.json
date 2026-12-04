@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0",
+  "generated_by": "mig-plan (MigIQ planning agent)",
+  "app_id": "coolstore",
+  "repository": "https://github.com/konveyor-ecosystem/coolstore",
+  "application_name": "CoolStore Monolith",
+  "generated_at": "2026-12-04T13:26:00Z",
+
+  "current_state": {
+    "packaging": "war",
+    "artifact": "com.redhat.coolstore:monolith:1.0.0-SNAPSHOT",
+    "language": "Java 8",
+    "platform": "JBoss EAP 7.4 (Java EE 7)",
+    "frameworks": ["EJB 3.2", "CDI 1.1", "JPA 2.1", "JAX-RS 2.0", "JMS 2.0"],
+    "build_tool": "Maven",
+    "database": "PostgreSQL (Flyway 4.1.2 migrations V1_1, V1_2)",
+    "authentication": "Keycloak 20.0.5 (OIDC, realm 'eap')",
+    "frontend": "AngularJS 1.x SPA + bower_components",
+    "java_loc": 1785,
+    "java_files": 30,
+    "packages": ["model", "persistence", "rest", "service", "utils", "weblogic (compat shim)"],
+    "graph_metrics": {
+      "nodes": 28326,
+      "edges": 86565,
+      "files_indexed": 1273,
+      "functions_analyzed": 15244,
+      "communities": 18512,
+      "modularity": 0.74,
+      "circular_dependencies": 232,
+      "potential_secrets": 3,
+      "taint_flows": 1
+    },
+    "blockers": [
+      "System-scoped JAR com.enterprise:audit-logging-library:1.0.0 referenced via project.basedir/lib (breaks reproducible container builds)",
+      "WebLogic compat shim classes (weblogic.application, weblogic.i18n.logging) — vendor lock-in",
+      "ShippingServiceRemote remote EJB (RMI) has no Quarkus equivalent"
+    ]
+  },
+
+  "target_state": {
+    "runtime": "Quarkus 3.x",
+    "language": "Java 17",
+    "packaging": "jar (runner)",
+    "frameworks": {
+      "rest": "Quarkus REST (RESTEasy Reactive)",
+      "di": "ArC CDI (@ApplicationScoped + StartupEvent)",
+      "persistence": "Hibernate ORM + quarkus-flyway + quarkus-jdbc-postgresql",
+      "messaging": "SmallRye Reactive Messaging on AMQ Broker (Artemis)",
+      "security": "quarkus-oidc (Keycloak Bearer auth, realm 'eap')",
+      "frontend": "Static resources from META-INF/resources"
+    },
+    "deployment_platform": "Red Hat OpenShift 4.x",
+    "cicd": "OpenShift Pipelines (Tekton), image scanning (Trivy), internal registry",
+    "container_base": "registry.access.redhat.com/ubi8/openjdk-17"
+  },
+
+  "strategy": {
+    "type": "phased-in-place-modernization",
+    "rationale": "Small cohesive Java codebase (1785 LOC, clean package communities) migrated bottom-up following rgctl migration order; strangler-fig decomposition unnecessary. Primary risks are infrastructure integration (JMS, Keycloak, system-scoped JAR), not code volume.",
+    "rgctl_source": {
+      "artifact": ".rgctl/migration_plan.json",
+      "preset": "hybrid_default",
+      "order_mode": "scheduled",
+      "total_steps": 153,
+      "java_step_order": [
+        {"step": 9, "package": "weblogic.application"},
+        {"step": 17, "package": "com.redhat.coolstore.model"},
+        {"step": 40, "package": "weblogic.i18n.logging"},
+        {"step": 54, "package": "com.redhat.coolstore.persistence"},
+        {"step": 70, "package": "com.redhat.coolstore.rest"},
+        {"step": 93, "package": "com.redhat.coolstore.service"},
+        {"step": 95, "package": "com.redhat.coolstore.utils"}
+      ]
+    },
+    "rollback": "Keep EAP 7.4 deployment path available for 30 days post-cutover"
+  },
+
+  "phases": [
+    {
+      "id": 1,
+      "name": "Foundation & Build Conversion",
+      "task_group": 1,
+      "user_story": 1,
+      "work": "Maven WAR->JAR, Quarkus BOM/extensions, Java 17, vendor audit JAR, remove WebLogic shim",
+      "estimate_points": 5
+    },
+    {
+      "id": 2,
+      "name": "Model & Persistence Migration",
+      "task_group": 2,
+      "user_story": 2,
+      "work": "javax->jakarta entities, Hibernate ORM datasource, Flyway extension, schema parity",
+      "estimate_points": 5
+    },
+    {
+      "id": 3,
+      "name": "Service Layer Migration",
+      "task_group": 3,
+      "user_story": 3,
+      "work": "EJB->CDI beans, MDBs->reactive messaging, remove remote EJB, secrets rotation, taint remediation",
+      "estimate_points": 8
+    },
+    {
+      "id": 4,
+      "name": "REST & Frontend Migration",
+      "task_group": 4,
+      "user_story": 4,
+      "work": "JAX-RS->Quarkus REST, OIDC protection, serve AngularJS as static resources",
+      "estimate_points": 5
+    },
+    {
+      "id": 5,
+      "name": "Containerization & OpenShift Deployment",
+      "task_group": 5,
+      "user_story": 5,
+      "work": "Containerfile, manifests, PostgreSQL/AMQ/Keycloak on OpenShift, Tekton pipeline, probes",
+      "estimate_points": 8
+    },
+    {
+      "id": 6,
+      "name": "Cutover, Verification & Documentation",
+      "task_group": 6,
+      "user_story": 6,
+      "work": "E2E suite, performance baseline comparison, coverage gate, production cutover",
+      "estimate_points": 5
+    }
+  ],
+
+  "task_groups_summary": [
+    {"id": 1, "name": "Foundation & Build Conversion", "subtasks": 8, "file": "mig-plan-workspace/tasks.md"},
+    {"id": 2, "name": "Model & Persistence Migration", "subtasks": 7, "file": "mig-plan-workspace/tasks.md"},
+    {"id": 3, "name": "Service Layer Migration", "subtasks": 10, "file": "mig-plan-workspace/tasks.md"},
+    {"id": 4, "name": "REST & Frontend Migration", "subtasks": 6, "file": "mig-plan-workspace/tasks.md"},
+    {"id": 5, "name": "Containerization & OpenShift Deployment", "subtasks": 8, "file": "mig-plan-workspace/tasks.md"},
+    {"id": 6, "name": "Cutover, Verification & Documentation", "subtasks": 6, "file": "mig-plan-workspace/tasks.md"}
+  ],
+
+  "user_stories_summary": [
+    {"id": 1, "title": "Reproducible Quarkus Build Foundation", "priority": "High", "estimate_points": 5, "depends_on": []},
+    {"id": 2, "title": "Persistent Data Layer on Quarkus", "priority": "High", "estimate_points": 5, "depends_on": [1]},
+    {"id": 3, "title": "Business Services and Asynchronous Order Flow", "priority": "High", "estimate_points": 8, "depends_on": [2]},
+    {"id": 4, "title": "Secured REST API and UI Serving", "priority": "High", "estimate_points": 5, "depends_on": [3]},
+    {"id": 5, "title": "Running on OpenShift", "priority": "Medium", "estimate_points": 8, "depends_on": [4]},
+    {"id": 6, "title": "Validated Cutover", "priority": "Medium", "estimate_points": 5, "depends_on": [5]}
+  ],
+
+  "deliverables": {
+    "containerization": ["Multi-stage Containerfile (Maven build -> UBI8/OpenJDK-17 runtime)", "No system-scoped JAR references", "Image scanning gate (Trivy) in pipeline", "Push to OpenShift internal registry"],
+    "openshift_deployment": ["Deployment/Service/Route manifests", "ConfigMaps (datasource, OIDC, messaging)", "Secrets (DB credentials, Keycloak client secret)", "PostgreSQL, AMQ Broker, Keycloak 20+ supporting services", "Health probes, resource limits, rolling updates"],
+    "test_coverage": {
+      "characterization": "Capture REST contract, pricing/promotion/shipping rules, order flow, cart behavior before migration",
+      "unit": ">=80% coverage on migrated service classes",
+      "integration": "JMS order flow (Artemis), JPA (PostgreSQL Testcontainers), OIDC (Keycloak Testcontainer)",
+      "e2e": "Checkout journey via AngularJS UI",
+      "performance": "Baseline capture and post-migration comparison"
+    },
+    "documentation": ["README migration notes", "Operations runbook", "Secret rotation runbook", "Team training notes"]
+  },
+
+  "risks": [
+    {"risk": "System-scoped audit JAR breaks container builds", "severity": "high", "mitigation": "Vendor into private Maven repo in Phase 1"},
+    {"risk": "JMS semantics differ between EAP embedded broker and AMQ/Artemis", "severity": "medium", "mitigation": "Integration tests in Phase 3 with Artemis Testcontainer"},
+    {"risk": "@SessionScoped/@Stateful cart statefulness lost or altered", "severity": "medium", "mitigation": "Characterization tests before Phase 3 redesign"},
+    {"risk": "3 potential secrets committed in repo (Keycloak client secrets, credentials)", "severity": "high", "mitigation": "Rotate and externalize to OpenShift Secrets before cutover"},
+    {"risk": "1 vulnerable taint flow in utils/Transformers path", "severity": "medium", "mitigation": "Remediate or document safe handling during Phase 3"},
+    {"risk": "Remote EJB ShippingServiceRemote removal changes external behavior", "severity": "low", "mitigation": "Verify no external RMI callers; keep local bean semantics"},
+    {"risk": "Flyway 4.x -> Quarkus-managed version upgrade alters migration behavior", "severity": "medium", "mitigation": "Schema parity tests against existing V1_* history"}
+  ],
+
+  "success_criteria": [
+    "Application builds as Quarkus 3.x JAR with Java 17; no javax.* Java EE APIs in app code",
+    "All REST endpoints functionally equivalent (characterization tests green)",
+    "JMS order/inventory flows work against AMQ Broker",
+    "OIDC authentication against Keycloak works with realm 'eap' users",
+    "Application runs on OpenShift with health probes, externalized secrets, scanned image",
+    ">=80% unit test coverage; E2E checkout journey passes",
+    "WebLogic shim and system-scoped JAR eliminated from the build"
+  ],
+
+  "artifacts": {
+    "migration_prompt": "mig-prompt-workspace/migration-prompt.md",
+    "tasks": "mig-plan-workspace/tasks.md",
+    "user_stories": "mig-plan-workspace/UserStory.md",
+    "rgctl_migration_hints": ".rgctl/migration_plan.json",
+    "rgctl_dashboard": ".rgctl/dashboard/index.html"
+  }
+}
